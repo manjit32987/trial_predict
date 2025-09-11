@@ -1,45 +1,94 @@
 import streamlit as st
 import pandas as pd
 import joblib
+import os
+import matplotlib.pyplot as plt
 
-# Load trained models
-clf_species = joblib.load("species_model.pkl")
-reg_conc = joblib.load("concentration_model.pkl")
-reg_age = joblib.load("age_model.pkl")
-le = joblib.load("species_label_encoder.pkl")
+# =========================
+# 1. Load Encoders & Models
+# =========================
+encoders = joblib.load("models/encoders.pkl")
+model_files = [f for f in os.listdir("models") if f.endswith("_model.pkl")]
 
-# Streamlit UI
-st.set_page_config(page_title="Concrete Healing Predictor", layout="centered")
+# Available columns
+all_targets = [f.replace("_model.pkl", "") for f in model_files]
 
-st.title("🧪 Concrete Crack Healing Predictor")
+st.title("🧠 Crack Healing Prediction App")
+st.write("Choose input features → get predictions for all the remaining columns")
 
-st.markdown("""
-Enter the crack details below and get predictions for:
-- **Species**
-- **Concentration**
-- **Age of Specimen**
-""")
+# =========================
+# 2. Select Input Columns
+# =========================
+input_cols = st.multiselect("Select input features", all_targets)
 
-# Inputs
-init_crack = st.number_input("Initial Crack Width (mm)", min_value=0.0, max_value=10.0, value=0.7, step=0.1)
-final_crack = st.number_input("Final Crack Width (mm)", min_value=0.0, max_value=10.0, value=0.3, step=0.1)
-healing_eff = st.number_input("Healing Efficiency (%)", min_value=0.0, max_value=100.0, value=65.0, step=1.0)
+if input_cols:
+    output_cols = [col for col in all_targets if col not in input_cols]
+    st.success(f"✅ You chose {input_cols} as input")
+    st.info(f"🎯 The model will predict {output_cols} as output")
 
-if st.button("🔍 Predict"):
-    # Format input
-    new_sample = pd.DataFrame({
-        'Initial Crack Width (mm)': [init_crack],
-        'Final Crack Width (mm)': [final_crack],
-        'Healing Efficiency (%)': [healing_eff]
-    })
+    # =========================
+    # 3. Collect Input Values
+    # =========================
+    user_input = {}
+    st.write("### Enter Input Values")
+    for col in input_cols:
+        if col in encoders:  # categorical
+            val = st.selectbox(f"Select {col}", encoders[col].classes_)
+            user_input[col] = encoders[col].transform([val])[0]
+        else:  # numeric
+            val = st.number_input(
+                f"Enter {col}",
+                value=0.0,
+                step=0.1
+            )
+            user_input[col] = val
 
-    # Predictions
-    pred_species = clf_species.predict(new_sample)
-    species_name = le.inverse_transform(pred_species)[0]
-    pred_conc = reg_conc.predict(new_sample)[0]
-    pred_age = reg_age.predict(new_sample)[0]
+    sample = pd.DataFrame([user_input])
 
-    # Results
-    st.success(f"✅ Predicted Species: **{species_name}**")
-    st.info(f"📊 Predicted Concentration: **{pred_conc:.2f} cells/ml**")
-    st.warning(f"⏳ Predicted Age: **{pred_age:.1f} days**")
+    # =========================
+    # 4. Predict Outputs
+    # =========================
+    if st.button("🔮 Predict"):
+        predictions = {}
+        st.write("## 🔎 Prediction Results")
+
+        for target_col in output_cols:
+            model_path = f"models/{target_col}_model.pkl"
+            model = joblib.load(model_path)
+
+            # Predict
+            pred = model.predict(sample)[0]
+
+            # For categorical output → show probabilities
+            if target_col in encoders:
+                probas = model.predict_proba(sample)[0]
+                classes = encoders[target_col].classes_
+
+                # Decode categorical prediction
+                pred = encoders[target_col].inverse_transform([int(pred)])[0]
+                predictions[target_col] = pred
+
+                # Plot probabilities
+                st.subheader(f"{target_col} Prediction")
+                fig, ax = plt.subplots()
+                ax.bar(classes, probas)
+                ax.set_ylabel("Probability")
+                ax.set_title(f"Prediction Confidence for {target_col}")
+                st.pyplot(fig)
+
+            else:  # Numeric output
+                predictions[target_col] = pred
+
+                # Plot bar graph for numeric output
+                st.subheader(f"{target_col} Prediction")
+                fig, ax = plt.subplots()
+                ax.bar([target_col], [pred], color="skyblue")
+                ax.set_ylabel("Predicted Value")
+                ax.set_title(f"Predicted {target_col}")
+                st.pyplot(fig)
+
+        # =========================
+        # 5. Show Final Results
+        # =========================
+        st.write("### 📊 Final Predicted Values")
+        st.write(pd.DataFrame([predictions]))
